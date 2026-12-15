@@ -1,0 +1,246 @@
+package boundary
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+func TestNewTrust_Errors(t *testing.T) {
+	testCases := []struct {
+		name              string
+		operatorNamespace string
+		options           []TrustOption
+		wantErrContains   string
+	}{
+		{
+			name:              "empty namespace",
+			operatorNamespace: "",
+			wantErrContains:   "fail closed",
+		},
+		{
+			name:              "whitespace-only namespace",
+			operatorNamespace: "   ",
+			wantErrContains:   "fail closed",
+		},
+		{
+			name:              "invalid namespace",
+			operatorNamespace: "Bad Namespace!",
+			wantErrContains:   "invalid operator namespace",
+		},
+		{
+			name:              "uppercase namespace",
+			operatorNamespace: "Operator-Ns",
+			wantErrContains:   "invalid operator namespace",
+		},
+		{
+			name:              "empty trusted namespace",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedNamespaces("  ")},
+			wantErrContains:   "must not be empty",
+		},
+		{
+			name:              "invalid trusted namespace",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedNamespaces("not a ns!")},
+			wantErrContains:   "invalid trusted namespace",
+		},
+		{
+			name:              "empty prefix",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedPrefixes(" ")},
+			wantErrContains:   "must not be empty",
+		},
+		{
+			name:              "invalid prefix",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedPrefixes("bad prefix")},
+			wantErrContains:   "invalid trusted prefix",
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			trust, err := NewTrust(tc.operatorNamespace, tc.options...)
+			if err == nil {
+				t.Fatalf("expected an error, got trust %+v", trust)
+			}
+			if !strings.Contains(err.Error(), tc.wantErrContains) {
+				t.Errorf("error %q does not contain %q", err.Error(), tc.wantErrContains)
+			}
+		})
+	}
+}
+
+func TestTrust_IsTrusted(t *testing.T) {
+	trust, err := NewTrust("operator-ns",
+		WithTrustedPrefixes("openshift-workload-availability", "platform"),
+		WithTrustedNamespaces("extra-ns"),
+	)
+	if err != nil {
+		t.Fatalf("NewTrust: %v", err)
+	}
+
+	testCases := []struct {
+		namespace string
+		trusted   bool
+	}{
+		{"operator-ns", true},
+		{"extra-ns", true},
+		{"openshift-workload-availability", true},
+		{"openshift-workload-availability-anything", true},
+		{"platform", true},
+		{"platform-eu", true},
+		{"", true}, // cluster-scoped
+		{"tenant-ns", false},
+		{"operator-ns-evil", false},
+		{"openshift-workload-availabilityevil", false}, // no dash: must not match
+		{"platformevil", false},
+		{"Operator-Ns", false}, // namespaces are case-sensitive
+		{"", true},
+		{"prefixless-evil", false},
+	}
+	for _, tc := range testCases {
+		t.Run("namespace_"+tc.namespace, func(t *testing.T) {
+			if got := trust.IsTrusted(tc.namespace); got != tc.trusted {
+				t.Errorf("IsTrusted(%q) = %v, want %v", tc.namespace, got, tc.trusted)
+			}
+		})
+	}
+}
+
+func TestTrust_DefaultPrefixes(t *testing.T) {
+	withDefaults, err := NewTrust("operator-ns")
+	if err != nil {
+		t.Fatalf("NewTrust: %v", err)
+	}
+	if !withDefaults.IsTrusted("openshift-workload-availability-eu") {
+		t.Error("default prefix openshift-workload-availability should be trusted")
+	}
+
+	custom, err := NewTrust("operator-ns", WithTrustedPrefixes("custom-prefix"))
+	if err != nil {
+		t.Fatalf("NewTrust: %v", err)
+	}
+	if !custom.IsTrusted("custom-prefix-x") {
+		t.Error("custom prefix should be trusted")
+	}
+	if custom.IsTrusted("openshift-workload-availability-x") {
+		t.Error("default prefixes must be replaced, not extended, by WithTrustedPrefixes")
+	}
+}
+
+func TestTrust_Accessors(t *testing.T) {
+	trust, err := NewTrust("operator-ns", WithTrustedPrefixes("p1", "p2"))
+	if err != nil {
+		t.Fatalf("NewTrust: %v", err)
+	}
+	if got := trust.OperatorNamespace(); got != "operator-ns" {
+		t.Errorf("OperatorNamespace() = %q, want operator-ns", got)
+	}
+
+	prefixes := trust.TrustedPrefixes()
+	if len(prefixes) != 2 || prefixes[0] != "p1" || prefixes[1] != "p2" {
+		t.Errorf("TrustedPrefixes() = %v, want [p1 p2] (sorted)", prefixes)
+	}
+	prefixes[0] = "mutated"
+	if got := trust.TrustedPrefixes(); got[0] != "p1" {
+		t.Error("TrustedPrefixes() must return a copy")
+
+	}
+	names := trust.TrustedNamespaces()
+	if len(names) != 1 || names[0] != "operator-ns" {
+		t.Errorf("TrustedNamespaces() = %v, want [operator-ns]", names)
+	}
+
+	extras, err := NewTrust("operator-ns", WithTrustedNamespaces("b", "a"))
+	if err != nil {
+		t.Fatalf("NewTrust: %v", err)
+	}
+	if got := extras.TrustedNamespaces(); len(got) != 3 || got[0] != "a" || got[1] != "b" || got[2] != "operator-ns" {
+		t.Errorf("TrustedNamespaces() = %v, want [a b operator-ns] (sorted)", got)
+	}
+}
+
+func TestTrust_Describe(t *testing.T) {
+	trust, err := NewTrust("operator-ns",
+		WithTrustedPrefixes("openshift-workload-availability"),
+		WithTrustedNamespaces("extra-ns"),
+	)
+	if err != nil {
+		t.Fatalf("NewTrust: %v", err)
+	}
+	got := trust.Describe()
+	for _, want := range []string{"operator-ns", "extra-ns", "openshift-workload-availability*"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("Describe() = %q, want it to contain %q", got, want)
+		}
+	}
+}
+
+func TestResolveOperatorNamespace(t *testing.T) {
+	t.Run("explicit env name", func(t *testing.T) {
+		t.Setenv(DefaultOperatorNamespaceEnv, "operator-ns")
+		got, err := ResolveOperatorNamespace(DefaultOperatorNamespaceEnv)
+		if err != nil || got != "operator-ns" {
+			t.Fatalf("got (%q, %v), want operator-ns", got, err)
+		}
+	})
+
+	t.Run("first name wins", func(t *testing.T) {
+		t.Setenv("PRIMARY_ENV", "primary-ns")
+		t.Setenv("SECONDARY_ENV", "secondary-ns")
+		got, err := ResolveOperatorNamespace("PRIMARY_ENV", "SECONDARY_ENV")
+		if err != nil || got != "primary-ns" {
+			t.Fatalf("got (%q, %v), want primary-ns", got, err)
+		}
+	})
+
+	t.Run("blank values are skipped", func(t *testing.T) {
+		t.Setenv("PRIMARY_ENV", "  ")
+		t.Setenv("SECONDARY_ENV", " secondary-ns ")
+		got, err := ResolveOperatorNamespace("PRIMARY_ENV", "SECONDARY_ENV")
+		if err != nil || got != "secondary-ns" {
+			t.Fatalf("got (%q, %v), want secondary-ns (trimmed)", got, err)
+		}
+	})
+
+	t.Run("no env names is an error (fail closed)", func(t *testing.T) {
+		_, err := ResolveOperatorNamespace()
+		if err == nil {
+			t.Fatal("expected an error when no env names are given, got none")
+		}
+		if !strings.Contains(err.Error(), "fail closed") {
+			t.Errorf("error %q should mention fail closed", err.Error())
+		}
+	})
+
+	t.Run("unset env is an error (fail closed)", func(t *testing.T) {
+		os.Unsetenv(DefaultOperatorNamespaceEnv)
+		_, err := ResolveOperatorNamespace(DefaultOperatorNamespaceEnv)
+		if err == nil {
+			t.Fatal("expected an error when the env is unset, got none")
+		}
+		if !strings.Contains(err.Error(), DefaultOperatorNamespaceEnv) {
+			t.Errorf("error %q should name the environment variable", err.Error())
+		}
+		if strings.Contains(err.Error(), "POD_NAMESPACE") ||
+			strings.Contains(err.Error(), "serviceaccount") {
+			t.Errorf("error %q must not mention implicit fallbacks", err.Error())
+		}
+	})
+
+	t.Run("no implicit POD_NAMESPACE fallback", func(t *testing.T) {
+		// even with POD_NAMESPACE set, it is only consulted when the caller
+		// names it explicitly
+		t.Setenv("POD_NAMESPACE", "pod-ns")
+		os.Unsetenv(DefaultOperatorNamespaceEnv)
+		_, err := ResolveOperatorNamespace(DefaultOperatorNamespaceEnv)
+		if err == nil {
+			t.Fatal("POD_NAMESPACE must not be an implicit fallback")
+		}
+		got, err := ResolveOperatorNamespace(DefaultOperatorNamespaceEnv, "POD_NAMESPACE")
+		if err != nil || got != "pod-ns" {
+			t.Fatalf("got (%q, %v), want pod-ns when explicitly requested", got, err)
+		}
+	})
+}
