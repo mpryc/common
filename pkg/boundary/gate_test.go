@@ -254,6 +254,16 @@ func TestGate_NilObject(t *testing.T) {
 	}
 }
 
+func TestGate_TypedNilObject(t *testing.T) {
+	gate := newTestGate(t, nil, &capturingRecorder{})
+	// A typed-nil pointer does not equal nil as an interface, but its
+	// metadata accessors would panic; the Gate must fail closed instead.
+	var typedNil *corev1.ConfigMap
+	if err := gate.Check(context.Background(), typedNil); err == nil {
+		t.Fatal("expected an error for a typed-nil object, got none")
+	}
+}
+
 func TestGate_PatchFailureIsReturnedForRetry(t *testing.T) {
 	ctx := context.Background()
 	foreign := configMap(testTenantNamespace, "terminating", func(cm *corev1.ConfigMap) {

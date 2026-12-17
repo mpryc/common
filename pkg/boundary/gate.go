@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 
 	"github.com/go-logr/logr"
 
@@ -11,6 +12,18 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
+
+// isNilObject reports whether obj is nil or a typed-nil pointer: a non-nil
+// client.Object interface wrapping a nil pointer. Accessing metadata on the
+// latter panics (the apimachinery accessors dereference their receiver), so
+// callers must treat such arguments exactly like nil.
+func isNilObject(obj client.Object) bool {
+	if obj == nil {
+		return true
+	}
+	v := reflect.ValueOf(obj)
+	return v.Kind() == reflect.Ptr && v.IsNil()
+}
 
 // ErrUntrustedNamespace is returned by Gate.Check for objects outside the
 // trusted namespaces. Controllers should treat it as terminal for the
@@ -111,7 +124,7 @@ func (g *Gate) Trust() *Trust {
 // Check never mutates the referenced node/machine or anything else in the
 // cluster; its only write is the finalizer removal described above.
 func (g *Gate) Check(ctx context.Context, obj client.Object) error {
-	if obj == nil {
+	if isNilObject(obj) {
 		return errors.New("boundary: Gate.Check called with a nil object (fail closed)")
 	}
 	namespace := obj.GetNamespace()

@@ -119,6 +119,32 @@ func TestValidateAdmission_NilObject(t *testing.T) {
 	}
 }
 
+func TestValidateAdmission_TypedNil(t *testing.T) {
+	trust := mustTrust(t)
+
+	// A typed-nil new object fails closed like a nil one.
+	var typedNilObj *corev1.ConfigMap
+	if err := trust.ValidateAdmission(typedNilObj, nil); err == nil {
+		t.Fatal("expected an error for a typed-nil object, got none")
+	}
+
+	// A typed-nil old object is treated as absent (its documented value
+	// for creates): validation proceeds on the new object's own merits.
+	tenant := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: "cm", Namespace: testTenantNamespace,
+	}}
+	if err := trust.ValidateAdmission(tenant, typedNilObj); err == nil {
+		t.Fatal("expected an untrusted-namespace denial with a typed-nil old object")
+	}
+
+	operator := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: "cm", Namespace: testOperatorNamespace,
+	}}
+	if err := trust.ValidateAdmission(operator, typedNilObj); err != nil {
+		t.Fatalf("expected a trusted object to pass with a typed-nil old object, got %v", err)
+	}
+}
+
 func TestUntrustedNamespaceError_Message(t *testing.T) {
 	e := &UntrustedNamespaceError{Namespace: "tenant-ns", Trusted: "operator-ns, prefix*"}
 	if got := e.Error(); !strings.Contains(got, "object") || !strings.Contains(got, "<unknown>") {
@@ -264,6 +290,10 @@ func TestWebhookHandler_Constructor(t *testing.T) {
 	}
 	if _, err := NewWebhookHandler(mustTrust(t), scheme, nil, "ConfigMap"); err == nil {
 		t.Error("expected an error for a nil prototype")
+	}
+	var typedNilPrototype *corev1.ConfigMap
+	if _, err := NewWebhookHandler(mustTrust(t), scheme, typedNilPrototype, "ConfigMap"); err == nil {
+		t.Error("expected an error for a typed-nil prototype (its DeepCopyObject would panic)")
 	}
 	if _, err := NewWebhookHandler(mustTrust(t), nil, &corev1.ConfigMap{}, "ConfigMap"); err == nil {
 		t.Error("expected an error for a nil scheme (decoder cannot be built)")

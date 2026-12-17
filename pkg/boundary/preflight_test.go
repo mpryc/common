@@ -113,6 +113,9 @@ func TestPreflight_Errors(t *testing.T) {
 	if _, err := Preflight(ctx, &failingLister{}, trust, &corev1.ConfigMapList{}); err == nil {
 		t.Error("expected the lister error to propagate")
 	}
+	if _, err := Preflight(ctx, &failingLister{}, trust, nil); err == nil {
+		t.Error("expected an error for a nil list prototype, got none")
+	}
 	if _, err := Preflight(ctx, &failingLister{}, nil, &corev1.ConfigMapList{}); err == nil {
 		t.Error("expected an error for a nil trust")
 	}

@@ -62,10 +62,13 @@ func (r *PreflightResult) String() string {
 }
 
 // Preflight lists the given object kinds across all namespaces and reports
-// the ones outside the trusted namespaces. Run it once after startup, before
-// (or right after) the controllers start, and log the result loudly:
+// the ones outside the trusted namespaces. Run it once at startup, before
+// (or right after) the controllers start, and log the result loudly.
+// Pass the API reader (mgr.GetAPIReader()), not a cache-backed client: at
+// that point the manager's cache is not started yet, so a cache-backed list
+// would fail with ErrCacheNotStarted.
 //
-//	result, err := boundary.Preflight(ctx, mgr.GetClient(), trust,
+//	result, err := boundary.Preflight(ctx, mgr.GetAPIReader(), trust,
 //		&v1alpha1.SelfNodeRemediationList{})
 //	if err != nil {
 //		return err
@@ -91,6 +94,9 @@ func Preflight(ctx context.Context, lister Lister, trust *Trust, lists ...client
 	}
 
 	for _, prototype := range lists {
+		if prototype == nil {
+			return result, fmt.Errorf("boundary: Preflight requires non-nil list prototypes (fail closed)")
+		}
 		list, ok := prototype.DeepCopyObject().(client.ObjectList)
 		if !ok {
 			return result, fmt.Errorf("boundary: Preflight list prototype %T does not implement client.ObjectList", prototype)

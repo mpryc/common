@@ -71,10 +71,13 @@ func (e *UntrustedNamespaceError) Error() string {
 // removed, and a terminating object can never be remediated, so the
 // exemption adds no exposure.
 func (t *Trust) ValidateAdmission(obj, old client.Object) error {
-	if obj == nil {
+	if isNilObject(obj) {
 		return errors.New("boundary: ValidateAdmission called with a nil object (fail closed)")
 	}
-	if old != nil && !old.GetDeletionTimestamp().IsZero() {
+	// A typed-nil old object is treated as absent (like nil, its documented
+	// value for creates): the terminating-object exemption below only
+	// applies to a real, present old object.
+	if !isNilObject(old) && !old.GetDeletionTimestamp().IsZero() {
 		return nil
 	}
 	if t.IsTrusted(obj.GetNamespace()) {
@@ -126,7 +129,7 @@ func NewWebhookHandler(trust *Trust, scheme *runtime.Scheme, object client.Objec
 	if trust == nil {
 		return nil, errors.New("boundary: NewWebhookHandler requires a non-nil Trust (fail closed)")
 	}
-	if object == nil {
+	if isNilObject(object) {
 		return nil, errors.New("boundary: NewWebhookHandler requires a non-nil object prototype (fail closed)")
 	}
 	if scheme == nil {

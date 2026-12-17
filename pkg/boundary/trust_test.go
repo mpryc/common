@@ -57,6 +57,46 @@ func TestNewTrust_Errors(t *testing.T) {
 			options:           []TrustOption{WithTrustedPrefixes("bad prefix")},
 			wantErrContains:   "invalid trusted prefix",
 		},
+		{
+			// Namespace names are RFC 1123 labels: dotted names can
+			// never exist as namespaces.
+			name:              "dotted operator namespace",
+			operatorNamespace: "operator.ns",
+			wantErrContains:   "invalid operator namespace",
+		},
+		{
+			name:              "dotted trusted namespace",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedNamespaces("trusted.example")},
+			wantErrContains:   "invalid trusted namespace",
+		},
+		{
+			// A dotted prefix could only ever match namespaces with
+			// dots, which cannot exist - reject the configuration.
+			name:              "dotted prefix",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedPrefixes("openshift.example")},
+			wantErrContains:   "invalid trusted prefix",
+		},
+		{
+			// RFC 1123 labels cap at 63 characters; 64 would still be
+			// a valid subdomain but never a namespace.
+			name:              "64-character operator namespace",
+			operatorNamespace: strings.Repeat("a", 64),
+			wantErrContains:   "invalid operator namespace",
+		},
+		{
+			name:              "64-character trusted namespace",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedNamespaces(strings.Repeat("b", 64))},
+			wantErrContains:   "invalid trusted namespace",
+		},
+		{
+			name:              "64-character prefix",
+			operatorNamespace: "operator-ns",
+			options:           []TrustOption{WithTrustedPrefixes(strings.Repeat("c", 64))},
+			wantErrContains:   "invalid trusted prefix",
+		},
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -68,6 +108,32 @@ func TestNewTrust_Errors(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err.Error(), tc.wantErrContains)
 			}
 		})
+	}
+}
+
+func TestNewTrust_MaxLengthLabels(t *testing.T) {
+	// Namespace names are RFC 1123 labels, capped at 63 characters: the
+	// maximum length itself is valid for the operator namespace, trusted
+	// namespaces and prefixes alike.
+	maxOperator := strings.Repeat("a", 63)
+	maxNamespace := strings.Repeat("b", 63)
+	maxPrefix := strings.Repeat("c", 63)
+
+	trust, err := NewTrust(maxOperator,
+		WithTrustedNamespaces(maxNamespace),
+		WithTrustedPrefixes(maxPrefix),
+	)
+	if err != nil {
+		t.Fatalf("NewTrust must accept 63-character labels: %v", err)
+	}
+	if !trust.IsTrusted(maxOperator) {
+		t.Error("the 63-character operator namespace must be trusted")
+	}
+	if !trust.IsTrusted(maxNamespace) {
+		t.Error("the 63-character trusted namespace must be trusted")
+	}
+	if !trust.IsTrusted(maxPrefix) {
+		t.Error("the 63-character prefix itself must be trusted")
 	}
 }
 
@@ -169,11 +235,12 @@ func TestTrust_Describe(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewTrust: %v", err)
 	}
-	got := trust.Describe()
-	for _, want := range []string{"operator-ns", "extra-ns", "openshift-workload-availability*"} {
-		if !strings.Contains(got, want) {
-			t.Errorf("Describe() = %q, want it to contain %q", got, want)
-		}
+	// A prefix renders both forms it actually trusts: the exact prefix
+	// namespace and the dash-delimited pattern - never a bare "P*" glob,
+	// which would wrongly suggest Pevil (no dash) matches.
+	want := "operator-ns, extra-ns, openshift-workload-availability, openshift-workload-availability-*"
+	if got := trust.Describe(); got != want {
+		t.Errorf("Describe() = %q, want %q", got, want)
 	}
 }
 

@@ -28,7 +28,7 @@
 // webhook was unavailable, or modified after creation). The validating
 // webhook (WebhookHandler) is a fast-feedback layer only: a webhook outage
 // never weakens the boundary, so webhooks using this package may fail open
-// ("failurePolicy: ignore") without losing the protection.
+// ("failurePolicy: Ignore") without losing the protection.
 //
 // # Fail-closed rules
 //
@@ -62,11 +62,14 @@
 // Build a Trust once at startup and give it to a Gate, a WebhookHandler, and
 // (optionally) a preflight scan:
 //
-//	trust, err := boundary.NewTrust(
-//		utils.GetDeploymentNamespace(),
-//	)
+//	ns, err := utils.GetDeploymentNamespace()
 //	if err != nil {
 //		setupLog.Error(err, "refusing to start")
+//		os.Exit(1)
+//	}
+//	trust, err := boundary.NewTrust(ns)
+//	if err != nil {
+//		setupLog.Error(err, "failed to build the trusted-namespace boundary")
 //		os.Exit(1)
 //	}
 //	gate, err := boundary.NewGate(trust,

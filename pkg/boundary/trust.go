@@ -44,9 +44,8 @@ type Trust struct {
 type TrustOption func(*trustConfig)
 
 type trustConfig struct {
-	prefixes          []string
-	namespaces        []string
-	noDefaultPrefixes bool
+	prefixes   []string
+	namespaces []string
 }
 
 // WithTrustedPrefixes replaces the default trusted prefixes with the given
@@ -56,7 +55,6 @@ type trustConfig struct {
 func WithTrustedPrefixes(prefixes ...string) TrustOption {
 	return func(c *trustConfig) {
 		c.prefixes = append([]string(nil), prefixes...)
-		c.noDefaultPrefixes = true
 	}
 }
 
@@ -79,7 +77,11 @@ func NewTrust(operatorNamespace string, options ...TrustOption) (*Trust, error) 
 	if operatorNamespace == "" {
 		return nil, fmt.Errorf("boundary: operator namespace must not be empty: refusing to enforce an undeterminable trust boundary (fail closed)")
 	}
-	if errs := utilvalidation.IsDNS1123Subdomain(operatorNamespace); len(errs) > 0 {
+	// Namespace names are RFC 1123 labels (no dots, max 63 chars) - the
+	// API server enforces exactly this grammar - so anything else can
+	// never be a real namespace and is rejected here instead of silently
+	// anchoring the trust boundary at a name no object can ever have.
+	if errs := utilvalidation.IsDNS1123Label(operatorNamespace); len(errs) > 0 {
 		return nil, fmt.Errorf("boundary: invalid operator namespace %q: %s", operatorNamespace, strings.Join(errs, ", "))
 	}
 
@@ -101,7 +103,9 @@ func NewTrust(operatorNamespace string, options ...TrustOption) (*Trust, error) 
 		if ns == "" {
 			return nil, fmt.Errorf("boundary: trusted namespace must not be empty (fail closed)")
 		}
-		if errs := utilvalidation.IsDNS1123Subdomain(ns); len(errs) > 0 {
+		// Namespace names are RFC 1123 labels (see above): a dotted or
+		// over-long "namespace" can never exist in a cluster.
+		if errs := utilvalidation.IsDNS1123Label(ns); len(errs) > 0 {
 			return nil, fmt.Errorf("boundary: invalid trusted namespace %q: %s", ns, strings.Join(errs, ", "))
 		}
 		t.names[ns] = struct{}{}
@@ -111,7 +115,10 @@ func NewTrust(operatorNamespace string, options ...TrustOption) (*Trust, error) 
 		if prefix == "" {
 			return nil, fmt.Errorf("boundary: trusted prefix must not be empty (fail closed)")
 		}
-		if errs := utilvalidation.IsDNS1123Subdomain(prefix); len(errs) > 0 {
+		// Prefixes can only ever match namespaces, which are RFC 1123
+		// labels (no dots): a dotted or over-long prefix would silently
+		// trust nothing, so it is rejected as configuration error here.
+		if errs := utilvalidation.IsDNS1123Label(prefix); len(errs) > 0 {
 			return nil, fmt.Errorf("boundary: invalid trusted prefix %q: %s", prefix, strings.Join(errs, ", "))
 		}
 		t.prefixes = append(t.prefixes, prefix)
@@ -171,7 +178,11 @@ func (t *Trust) Describe() string {
 		}
 	}
 	for _, prefix := range t.prefixes {
-		parts = append(parts, prefix+"*")
+		// A prefix P trusts the namespace P itself and every P-*; render
+		// both forms. A bare "P*" glob would wrongly suggest that
+		// Pevil (no dash) matches too - only the dash-delimited form
+		// does (see IsTrusted).
+		parts = append(parts, prefix, prefix+"-*")
 	}
 	return strings.Join(parts, ", ")
 }
