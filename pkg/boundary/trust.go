@@ -22,6 +22,14 @@ const (
 	// an ignored object. The same reason is used by every operator so that
 	// operators see one consistent signal family-wide.
 	EventReasonUntrustedNamespace = "IgnoredUntrustedNamespace"
+
+	// ExtraTrustedNamespacesEnv is the standard environment variable that
+	// adds exact-name trusted namespaces to every Trust built by NewTrust.
+	// Its value is a comma-separated list of namespace names; parsing
+	// fails closed (see NewTrust). Entries are exact names only -
+	// prefixes and wildcards are never accepted from the environment
+	// (prefix trust is a code-level decision, see WithTrustedPrefixes).
+	ExtraTrustedNamespacesEnv = "BOUNDARY_EXTRA_TRUSTED_NAMESPACES"
 )
 
 // DefaultTrustedPrefixes lists the namespace prefixes trusted in addition to
@@ -92,6 +100,18 @@ func NewTrust(operatorNamespace string, options ...TrustOption) (*Trust, error) 
 		opt(&cfg)
 	}
 
+	// Additional exact-name trusted namespaces from the standard
+	// environment variable (ExtraTrustedNamespacesEnv). Unlike
+	// operator namespace resolution this read is implicit: the
+	// variable name is part of the package contract, and entries
+	// can only ever add explicitly listed names - they never move
+	// the operator's anchor. Fail closed on any malformed value.
+	extra, err := extraTrustedNamespacesFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	cfg.namespaces = append(cfg.namespaces, extra...)
+
 	t := &Trust{
 		operatorNamespace: operatorNamespace,
 		names: map[string]struct{}{
@@ -126,6 +146,35 @@ func NewTrust(operatorNamespace string, options ...TrustOption) (*Trust, error) 
 	sort.Strings(t.prefixes)
 
 	return t, nil
+}
+
+// extraTrustedNamespacesFromEnv parses ExtraTrustedNamespacesEnv. A missing
+// or blank value adds nothing. Every entry must be a valid namespace name
+// (an RFC 1123 label); anything else is a configuration error, so a
+// misconfigured allowlist fails the operator instead of silently
+// narrowing or widening the boundary.
+func extraTrustedNamespacesFromEnv() ([]string, error) {
+	raw := strings.TrimSpace(os.Getenv(ExtraTrustedNamespacesEnv))
+	if raw == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	out := make([]string, 0, strings.Count(raw, ",")+1)
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			return nil, fmt.Errorf("boundary: %s must be a comma-separated list of namespace names: empty entry in %q (fail closed)", ExtraTrustedNamespacesEnv, raw)
+		}
+		if errs := utilvalidation.IsDNS1123Label(entry); len(errs) > 0 {
+			return nil, fmt.Errorf("boundary: invalid namespace %q in %s: %s", entry, ExtraTrustedNamespacesEnv, strings.Join(errs, ", "))
+		}
+		if _, dup := seen[entry]; dup {
+			continue
+		}
+		seen[entry] = struct{}{}
+		out = append(out, entry)
+	}
+	return out, nil
 }
 
 // IsTrusted reports whether objects in the given namespace must be honored.

@@ -39,6 +39,12 @@
 //     their env-var names explicitly, because pod-identity sources point at
 //     the pod's own namespace - which for some operators (SBR agents run in
 //     the config CR's namespace) is a tenant namespace, not the operator's.
+//   - NewTrust also honors the ExtraTrustedNamespacesEnv variable
+//     ("BOUNDARY_EXTRA_TRUSTED_NAMESPACES"): a comma-separated list of
+//     exact namespace names added to the trusted set. Parsing fails
+//     closed - an empty entry or a name that is not an RFC 1123 label
+//     makes NewTrust fail - and entries are exact names only:
+//     prefixes and wildcards are never accepted from the environment.
 //   - Objects with no namespace (cluster-scoped) are allowed through: their
 //     creation already requires cluster-level permissions, which is exactly
 //     the authority this boundary demands.
@@ -55,7 +61,9 @@
 // ("add tenant-foo to the trust list, then create remediation CRs there")
 // — the same vulnerability one level up. A Deployment env var is an
 // admin-only, greppable, static surface; that is the intended knob for
-// legacy namespaces and CI test namespaces.
+// legacy namespaces and CI test namespaces. NewTrust reads that knob
+// implicitly (ExtraTrustedNamespacesEnv), so operators expose it simply
+// by vendoring this package - nothing to wire at call sites.
 //
 // # Usage
 //

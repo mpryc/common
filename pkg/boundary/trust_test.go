@@ -311,3 +311,104 @@ func TestResolveOperatorNamespace(t *testing.T) {
 		}
 	})
 }
+
+func TestNewTrust_ExtraTrustedNamespacesEnv(t *testing.T) {
+	testCases := []struct {
+		name        string
+		env         string
+		options     []TrustOption
+		wantErrText string // non-empty: NewTrust must fail containing this
+		wantTrusted []string
+		wantNot     []string
+	}{
+		{
+			name:    "unset or blank adds nothing",
+			env:     "",
+			wantNot: []string{"extra-ns"},
+		},
+		{
+			name:        "single namespace",
+			env:         "extra-ns",
+			wantTrusted: []string{"extra-ns"},
+		},
+		{
+			name:        "comma separated",
+			env:         "extra-one,extra-two",
+			wantTrusted: []string{"extra-one", "extra-two"},
+		},
+		{
+			name:        "whitespace tolerated",
+			env:         " extra-one , extra-two ",
+			wantTrusted: []string{"extra-one", "extra-two"},
+		},
+		{
+			name:        "duplicates deduped",
+			env:         "extra-ns,extra-ns",
+			wantTrusted: []string{"extra-ns"},
+		},
+		{
+			// Entries are exact names only: no prefix semantics.
+			name:        "exact names only",
+			env:         "extra-ns",
+			wantTrusted: []string{"extra-ns"},
+			wantNot:     []string{"extra-ns-tenant"},
+		},
+		{
+			name:        "combines with options",
+			env:         "extra-ns",
+			options:     []TrustOption{WithTrustedNamespaces("opt-ns")},
+			wantTrusted: []string{"extra-ns", "opt-ns"},
+		},
+		{
+			name:        "empty entry fails closed",
+			env:         "extra-ns,,extra-two",
+			wantErrText: ExtraTrustedNamespacesEnv,
+		},
+		{
+			name:        "invalid name fails closed",
+			env:         "not a ns!",
+			wantErrText: ExtraTrustedNamespacesEnv,
+		},
+		{
+			// Namespace names are RFC 1123 labels: dotted names can
+			// never exist as namespaces.
+			name:        "dotted name fails closed",
+			env:         "extra.example",
+			wantErrText: ExtraTrustedNamespacesEnv,
+		},
+		{
+			name:        "wildcard rejected",
+			env:         "*",
+			wantErrText: ExtraTrustedNamespacesEnv,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(ExtraTrustedNamespacesEnv, tc.env)
+			trust, err := NewTrust("operator-ns", tc.options...)
+			if tc.wantErrText != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil (trusted set: %s)", tc.wantErrText, trust.Describe())
+				}
+				if !strings.Contains(err.Error(), tc.wantErrText) {
+					t.Fatalf("error %q does not contain %q", err.Error(), tc.wantErrText)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			for _, ns := range tc.wantTrusted {
+				if !trust.IsTrusted(ns) {
+					t.Errorf("expected %q to be trusted; trusted set: %s", ns, trust.Describe())
+				}
+			}
+			for _, ns := range tc.wantNot {
+				if trust.IsTrusted(ns) {
+					t.Errorf("expected %q NOT to be trusted; trusted set: %s", ns, trust.Describe())
+				}
+			}
+		})
+	}
+}
